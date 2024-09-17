@@ -1,6 +1,5 @@
 import snowflake.connector
 
-# Test a basic connection (replace with your credentials)
 conn = snowflake.connector.connect(
     user='tatchiwiggers',
     password='***REMOVED***',

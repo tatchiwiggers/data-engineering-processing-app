@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: fct_daily_players
+    description: Daily Stationeers player activity (avg / min / peak concurrent players).
+    columns:
+      - name: daily_players_id
+        data_tests: [unique, not_null]
+      - name: activity_date
+        data_tests: [not_null]
+      - name: hours_sampled
+        description: How many hourly samples back this day (24 = full coverage).
+      - name: is_complete_day
+        description: True when at least 20 of 24 hours were sampled.
+      - name: avg_players_7d_rolling
+        description: Average of avg_players over the last 7 recorded days.
+
+  - name: fct_daily_store
+    description: Daily Steam store state with day-over-day new reviews.
+    columns:
+      - name: store_snapshot_id
+        data_tests: [unique, not_null]
+      - name: new_recommendations
+        description: Reviews added since the previous snapshot (null on the first one).
+
+  - name: fct_patch_impact
+    description: Player numbers in the week before vs after each patch-notes post.
+    columns:
+      - name: news_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_steam__news')
+                field: news_id
+      - name: players_change_pct
+        description: Percent change in average daily players, after vs before.
+      - name: is_comparable
+        description: Both 7-day windows have at least 5 complete days of data.
+
+  - name: dim_achievements
+    description: Every achievement with its current global unlock rate and rarity tier.
+    columns:
+      - name: achievement_id
+        data_tests: [unique, not_null]
+      - name: rarity_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ultra rare', 'rare', 'uncommon', 'common']
+
+  - name: fct_monthly_reviews
+    description: >
+      One row per month: Steam review volume and % positive, alongside how many
+      patch notes shipped that month. Patch counts are only known where
+      has_patch_history is true (the news API returns the latest 100 posts).
+    columns:
+      - name: review_month_id
+        data_tests: [unique, not_null]
+      - name: review_month
+        data_tests: [not_null]
+      - name: pct_positive
+        description: Share of that month's reviews that are positive (0-100). Null when no reviews.
+      - name: pct_positive_3m
+        description: Same, over the trailing 3 months, to smooth low-volume months.
+      - name: patches_released
+        description: Patch-notes posts published that month.
+        data_tests: [not_null]
+      - name: has_patch_history
+        description: True when the month is inside the news history we have, so patches_released is trustworthy.
+      - name: is_partial_month
+        description: True for the current, still-running month.

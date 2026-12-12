@@ -1,0 +1,19 @@
+name: stationeers
+version: "1.0.0"
+config-version: 2
+profile: stationeers
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  stationeers:
+    staging:
+      +schema: staging
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table

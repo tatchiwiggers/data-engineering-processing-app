@@ -1,0 +1,65 @@
+version: 2
+
+models:
+  - name: stg_steam__player_counts
+    description: Hourly concurrent player count per app (latest sample per hour).
+    columns:
+      - name: player_count_id
+        description: Surrogate key of app_id + snapshot_hour.
+        data_tests: [unique, not_null]
+      - name: snapshot_hour
+        data_tests: [not_null]
+      - name: player_count
+        description: Players in-game at fetch time, as reported by Steam.
+        data_tests: [not_null]
+
+  - name: stg_steam__store_snapshots
+    description: Daily snapshot of the Steam store page (USD pricing, review count).
+    columns:
+      - name: store_snapshot_id
+        description: Surrogate key of app_id + snapshot_date.
+        data_tests: [unique, not_null]
+      - name: snapshot_date
+        data_tests: [not_null]
+      - name: discount_pct
+        description: Store discount in percent (0 when not on sale).
+      - name: total_recommendations
+        description: Lifetime number of user reviews on Steam.
+
+  - name: stg_steam__news
+    description: Steam news posts and patch notes, one row per post.
+    columns:
+      - name: news_id
+        description: Steam's gid for the post.
+        data_tests: [unique, not_null]
+      - name: published_at
+        data_tests: [not_null]
+      - name: is_patch_notes
+        description: True when Steam tagged the post `patchnotes`.
+
+  - name: stg_steam__achievement_percentages
+    description: Daily global unlock rate per achievement.
+    columns:
+      - name: achievement_snapshot_id
+        description: Surrogate key of app_id + achievement_name + snapshot_date.
+        data_tests: [unique, not_null]
+      - name: achievement_name
+        data_tests: [not_null]
+      - name: unlock_pct
+        description: Percent of owners who have unlocked the achievement (0-100).
+
+  - name: stg_steam__review_months
+    description: >
+      Monthly Steam review counts since release (the store page's review graph),
+      latest fetched version of each month.
+    columns:
+      - name: review_month_id
+        description: Surrogate key of app_id + review_month.
+        data_tests: [unique, not_null]
+      - name: review_month
+        description: First day of the month the reviews were written.
+        data_tests: [not_null]
+      - name: positive_reviews
+        data_tests: [not_null]
+      - name: negative_reviews
+        data_tests: [not_null]

@@ -1,5 +1,7 @@
 # Stationeers on Steam: an end-to-end data pipeline
 
+[![CI](https://github.com/tatchiwiggers/data-engineering-processing-app/actions/workflows/ci.yml/badge.svg)](https://github.com/tatchiwiggers/data-engineering-processing-app/actions/workflows/ci.yml)
+
 **Airflow 3 · dbt-core · Snowflake · Streamlit · Docker**
 
 This project collects public data about the game [Stationeers](https://store.steampowered.com/app/544550/Stationeers/) from Steam. It stores the data in a Snowflake warehouse, models it with dbt and presents the findings in a Streamlit dashboard. It works like a small analytics stack at a company: scheduled ingestion, an append-only raw layer, tested transformations, separate dev and prod environments, and a front end that reads the modelled tables live.
@@ -286,6 +288,7 @@ The dashboard connects to Snowflake as the pipeline's service user, with the ses
 ├── docker/                               # Airflow (+dbt) and Streamlit images
 ├── docker-compose.yaml                   # whole stack
 ├── tests/test_steam.py                   # unit tests for client + loader
+├── .github/workflows/ci.yml              # CI: tests, dbt parse, image build + DAG import
 ├── secrets/                              # Snowflake private key (git-ignored)
 ├── pyproject.toml                        # local test environment + pytest config
 └── .env.example
@@ -370,6 +373,16 @@ poetry run pytest -m network
 ```
 
 dbt's data tests run as part of `dbt build` (see [Data quality](#data-quality)).
+
+### Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) runs three jobs in parallel on every push and pull request to `master`. None of them connects to Snowflake or Steam, so CI needs no secrets:
+
+| Job | What it checks |
+|---|---|
+| **Unit tests** | Installs the Poetry environment and runs the pytest suite |
+| **dbt parse** | Compiles every model, source, ref and test definition, so broken SQL/Jinja or a missing ref fails the build. It uses placeholder connection values and never connects to Snowflake. |
+| **Docker images + DAG import** | Validates `docker-compose.yaml`, builds the Airflow and Streamlit images, and loads every DAG inside the real Airflow image. It fails on any import error, or if there aren't exactly 3 DAGs. |
 
 ---
 

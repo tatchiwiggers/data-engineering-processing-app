@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# None of these jobs talk to Snowflake or Steam, so CI needs no secrets.
+# dbt only reads these values while parsing; they are placeholders, not credentials.
+env:
+  SNOWFLAKE_ACCOUNT: ci-placeholder
+  SNOWFLAKE_USER: ci
+  SNOWFLAKE_ROLE: ci
+  SNOWFLAKE_WAREHOUSE: ci
+  SNOWFLAKE_DATABASE: STATIONEERS
+  SNOWFLAKE_PRIVATE_KEY_PATH: /nonexistent/snowflake_key.p8
+
+jobs:
+  tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Install Poetry
+        run: pipx install poetry
+      - name: Install dependencies
+        run: poetry install --no-interaction
+      - name: Run tests (Steam client + raw loader, network tests skipped)
+        run: poetry run pytest -v
+
+  dbt:
+    name: dbt parse
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dbt
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: dbt/requirements.txt
+      - name: Install dbt
+        run: pip install -r requirements.txt
+      - name: Parse project (checks SQL/Jinja, refs, sources and test definitions)
+        run: dbt parse --profiles-dir . --target prod
+
+  docker:
+    name: Docker images + DAG import
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate docker-compose.yaml
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Build Airflow and Streamlit images
+        run: docker compose build airflow-apiserver streamlit
+      - name: Import every DAG inside the Airflow image
+        run: |
+          docker run --rm \
+            -e PYTHONPATH=/opt/airflow/dags \
+            -v "$PWD/airflow/dags:/opt/airflow/dags:ro" \
+            --entrypoint python stationeers-airflow:latest -c '
+          from airflow.models.dagbag import DagBag
+          bag = DagBag("/opt/airflow/dags")
+          print("DAGs:", sorted(bag.dag_ids))
+          for path, err in bag.import_errors.items():
+              print(f"::error file={path}::{err}")
+          assert not bag.import_errors, "DAG import errors"
+          assert len(bag.dag_ids) == 3, f"expected 3 DAGs, found {len(bag.dag_ids)}"
+          '

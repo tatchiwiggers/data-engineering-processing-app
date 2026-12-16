@@ -1,8 +1,10 @@
 """Stationeers on Steam: findings from the Airflow + dbt + Snowflake pipeline.
 
-Reads the dbt marts (and a few staging views) in Snowflake with the pipeline's key-pair user.
+Reads the dbt marts (and a few staging views) in Snowflake with a key-pair user: the pipeline's
+user in Docker, a read-only dashboard user on Streamlit Community Cloud.
 Every number and insight sentence is computed from the data at page load.
-Run: `docker compose up -d streamlit` -> http://localhost:8501
+Run locally: `docker compose up -d streamlit` -> http://localhost:8501.
+Also deployable to Streamlit Community Cloud (see README).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import snowflake.connector
+from cryptography.hazmat.primitives import serialization
 import streamlit as st
 
 # Dark-mode steps of the reference palette, validated as a pair against SURFACE
@@ -23,28 +26,61 @@ BLUE = "#338ced"
 ORANGE = "#e76624"
 INK = "#efefef"      # primary text
 INK_2 = "#9c9c9c"    # secondary text, reference lines
-DB = os.getenv("SNOWFLAKE_DATABASE", "STATIONEERS")
-MARTS = f"{DB}.{os.getenv('STATIONEERS_MARTS_SCHEMA', 'MARTS')}"
-STAGING = f"{DB}.{os.getenv('STATIONEERS_STAGING_SCHEMA', 'STAGING')}"
-RAW = f"{DB}.RAW"
 
 st.set_page_config(page_title="Stationeers on Steam", page_icon="🚀", layout="wide")
 
 
 # ------------------------------------------------------------------ data access
+def setting(name: str, default: str | None = None) -> str | None:
+    """A config value from the environment (Docker / .env) or Streamlit secrets (Streamlit Cloud)."""
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        return st.secrets.get(name, default)
+    except Exception:  # no secrets file at all, e.g. when running in Docker
+        return default
+
+
+def private_key_der() -> bytes:
+    """The Snowflake key as DER bytes: from SNOWFLAKE_PRIVATE_KEY (the PEM text itself, used on
+    Streamlit Cloud) or else from the file at SNOWFLAKE_PRIVATE_KEY_PATH (used in Docker)."""
+    pem, path = setting("SNOWFLAKE_PRIVATE_KEY"), setting("SNOWFLAKE_PRIVATE_KEY_PATH")
+    if pem:
+        pem_bytes = pem.strip().encode()
+    elif path:
+        with open(path, "rb") as f:
+            pem_bytes = f.read()
+    else:
+        raise RuntimeError("no Snowflake key configured: set SNOWFLAKE_PRIVATE_KEY (Streamlit secrets) "
+                           "or SNOWFLAKE_PRIVATE_KEY_PATH (.env)")
+    key = serialization.load_pem_private_key(pem_bytes, password=None)
+    return key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                             serialization.NoEncryption())
+
+
 @st.cache_resource
 def connection():
+    missing = [k for k in ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_ROLE", "SNOWFLAKE_WAREHOUSE"]
+               if not setting(k)]
+    if missing:
+        raise RuntimeError(f"missing settings: {', '.join(missing)} (set them in .env or Streamlit secrets)")
     return snowflake.connector.connect(
-        account=os.environ["SNOWFLAKE_ACCOUNT"],
-        user=os.environ["SNOWFLAKE_USER"],
-        private_key_file=os.environ["SNOWFLAKE_PRIVATE_KEY_PATH"],
-        role=os.environ["SNOWFLAKE_ROLE"],
-        warehouse=os.environ["SNOWFLAKE_WAREHOUSE"],
+        account=setting("SNOWFLAKE_ACCOUNT"),
+        user=setting("SNOWFLAKE_USER"),
+        private_key=private_key_der(),
+        role=setting("SNOWFLAKE_ROLE"),
+        warehouse=setting("SNOWFLAKE_WAREHOUSE"),
         database=DB,
         client_session_keep_alive=True,
         # Keep the app in UTC regardless of the account default.
         session_parameters={"TIMEZONE": "UTC"},
     )
+
+
+DB = setting("SNOWFLAKE_DATABASE", "STATIONEERS")
+MARTS = f"{DB}.{setting('STATIONEERS_MARTS_SCHEMA', 'MARTS')}"
+STAGING = f"{DB}.{setting('STATIONEERS_STAGING_SCHEMA', 'STAGING')}"
+RAW = f"{DB}.RAW"
 
 
 @st.cache_data(ttl=600, show_spinner=False)

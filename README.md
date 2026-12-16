@@ -29,6 +29,7 @@ It also collects data that Steam does not keep: an **hourly history of concurren
 - [Design decisions](#design-decisions)
 - [Repository layout](#repository-layout)
 - [Running it yourself](#running-it-yourself)
+- [Deploying the dashboard to Streamlit Community Cloud](#deploying-the-dashboard-to-streamlit-community-cloud)
 - [Tests](#tests)
 - [Known limitations](#known-limitations)
 
@@ -232,12 +233,23 @@ dbt checks quality on every run. If a test fails, the build fails and Airflow sh
 
 ## The findings app (Streamlit)
 
-Code: [streamlit/app.py](streamlit/app.py) · runs at `http://localhost:8501`
+Code: [streamlit/app.py](streamlit/app.py) · runs at `http://localhost:8501`, or on Streamlit Community Cloud (see [Deploying the dashboard](#deploying-the-dashboard-to-streamlit-community-cloud))
 
-The dashboard connects to Snowflake as the pipeline's service user, with the session pinned to UTC, and caches queries for 10 minutes. The header shows lifetime reviews, % positive, players online now, the current price (and discount, if on sale) and the number of achievements. There are five tabs:
+The dashboard queries the dbt marts live, with the session pinned to UTC, and caches results for 10 minutes. The header shows lifetime reviews, % positive, players online now, the current price (and discount, if on sale) and the number of achievements. There are five tabs:
 
 | Tab | What it shows |
 |---|---|
+| 📈 **Reviews over time** | Monthly review volume since launch, positive above the line and negative below, with the three biggest months labelled with their headline update. Then **% positive by year with 95% confidence intervals** (Wilson score) against the lifetime average, which shows which years really differ and which only look different because they had few reviews. |
+| 🛠️ **Do updates matter?** | One dot per month, patch vs no patch, with medians on a log scale; % positive per group with confidence intervals. A **permutation test** (20,000 reshuffles of which months count as "patch months") gives each comparison a p-value. Also: update cadence, and player counts 7 days before vs after each patch once enough hourly data exists. |
+| 🏆 **Player progression** | Headline numbers, the drop-off curve of every achievement from most to least common with rarity-tier lines, and **funnel bars** for two achievement chains (e.g. Furnace Apprentice → Journeyman → Master). |
+| 👥 **Live players** | The hourly concurrent-player series this pipeline collects. |
+| ⚙️ **Pipeline** | How the data flows, plus a freshness table (last load time and call count per endpoint) read from the raw table. |
+
+**The text below each chart is computed from the data**, including its verdict. For example, whether a gap is called "good evidence" or "no clear evidence" depends on the p-value at page load, so the text stays correct as the data changes. Each finding also states its limits: correlation is not causation, December spikes overlap the Steam Winter Sale, and Steam's unlock rates count every owner, including people who barely played.
+
+**Design.** Dark theme, set in [.streamlit/config.toml](.streamlit/config.toml). The chart colors are the dark-mode steps of a reference palette, checked with a colorblind-safety and contrast validator against the `#191919` background. Every chart has a "Show the data" table, so no value depends on color alone.
+
+---|---|
 | 📈 **Reviews over time** | A mirrored bar chart of positive vs negative reviews each month since launch. The three biggest months are labelled with that month's headline update, read from the news data. A second chart shows monthly % positive with a 3-month rolling line and the lifetime average. |
 | 🛠️ **Do updates matter?** | Compares months with a patch against months without one: average and median review volume, and share of positive reviews. Also shows a chart of how often patches and other news are posted, the median days between patches, and a table of player counts 7 days before vs after each patch once enough hourly data exists. |
 | 🏆 **Player progression** | Achievements ranked from most to least common, as a drop-off curve with a 5% "ultra rare" line. It shows how many buyers never unlock even the easiest achievement, which suggests where in the game players stop. |
@@ -285,6 +297,8 @@ The dashboard connects to Snowflake as the pipeline's service user, with the ses
 │   └── profiles.yml                      # env-var driven, no secrets
 ├── streamlit/app.py                      # findings dashboard
 ├── snowflake/setup.sql                   # one-time role/warehouse/db/user setup
+├── snowflake/dashboard_setup.sql         # read-only user + capped warehouse for the dashboard
+├── .streamlit/config.toml                # dashboard theme (Docker and Streamlit Cloud)
 ├── docker/                               # Airflow (+dbt) and Streamlit images
 ├── docker-compose.yaml                   # whole stack
 ├── tests/test_steam.py                   # unit tests for client + loader
@@ -350,6 +364,50 @@ docker compose run --rm dbt build
 ```
 
 > Running on a remote VM? Forward ports 8080 and 8501 (e.g. with VS Code port forwarding) to open the UIs locally.
+
+---
+
+## Deploying the dashboard to Streamlit Community Cloud
+
+The dashboard can be hosted for free on [Streamlit Community Cloud](https://share.streamlit.io), with a public `*.streamlit.app` link. There it signs in as a **separate, read-only Snowflake user**, never as the pipeline's user, because the pipeline's role owns the whole database.
+
+### 1. Create the read-only user and its warehouse
+
+Generate a key pair for the dashboard:
+
+```bash
+openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out secrets/dashboard_key.p8 -nocrypt
+openssl rsa -in secrets/dashboard_key.p8 -pubout -out secrets/dashboard_key.pub
+```
+
+Paste the public key body into [snowflake/dashboard_setup.sql](snowflake/dashboard_setup.sql) (same steps as for `setup.sql`) and run it as `ACCOUNTADMIN` in Snowsight. It creates:
+
+- the `STATIONEERS_DASHBOARD` role, with `SELECT` on the marts, the staging views and the raw table, and nothing else. It uses future grants, because dbt re-creates its tables and views on every run.
+- the `STATIONEERS_DASHBOARD_WH` warehouse (XS, suspends after 60 s), with a **resource monitor that caps it at 5 credits a month** and suspends it at the cap. Website traffic can't run up the bill or slow down the pipeline.
+- the `STATIONEERS_DASHBOARD` service user, key-pair sign-in only.
+
+### 2. Deploy
+
+1. On [share.streamlit.io](https://share.streamlit.io), sign in with GitHub and click **Create app → Deploy a public app from GitHub**.
+2. Pick this repository, branch `master`, main file path `streamlit/app.py`. Under **Advanced settings**, choose Python 3.12.
+3. In **Secrets**, paste:
+
+```toml
+SNOWFLAKE_ACCOUNT = "orgname-accountname"
+SNOWFLAKE_USER = "STATIONEERS_DASHBOARD"
+SNOWFLAKE_ROLE = "STATIONEERS_DASHBOARD"
+SNOWFLAKE_WAREHOUSE = "STATIONEERS_DASHBOARD_WH"
+SNOWFLAKE_DATABASE = "STATIONEERS"
+SNOWFLAKE_PRIVATE_KEY = """
+-----BEGIN PRIVATE KEY-----
+...contents of secrets/dashboard_key.p8...
+-----END PRIVATE KEY-----
+"""
+```
+
+4. Click **Deploy**. Dependencies come from [streamlit/requirements.txt](streamlit/requirements.txt) and the theme from [.streamlit/config.toml](.streamlit/config.toml).
+
+The app reads each setting from the environment first (Docker, `.env`) and then from Streamlit secrets. The key can be the PEM text itself (`SNOWFLAKE_PRIVATE_KEY`) or a file path (`SNOWFLAKE_PRIVATE_KEY_PATH`), so the same code runs in both places. The pipeline keeps running on Docker and refreshes the data the hosted dashboard reads.
 
 ---
 

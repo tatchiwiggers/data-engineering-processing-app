@@ -1,3 +1,6 @@
 streamlit==1.52.*
 snowflake-connector-python[pandas]==4.*
 altair==5.*
+# Imported directly by app.py (also pulled in by the packages above).
+numpy
+cryptography

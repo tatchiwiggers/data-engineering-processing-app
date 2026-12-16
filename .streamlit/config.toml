@@ -1,0 +1,13 @@
+# Read by `streamlit run` from the repo root (Streamlit Community Cloud) and from /app (Docker).
+[theme]
+base = "dark"
+backgroundColor = "#191919"           # chart surface the dark palette was validated against
+secondaryBackgroundColor = "#262626"
+textColor = "#efefef"
+primaryColor = "#338ced"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,28 @@
+version: 2
+
+sources:
+  - name: steam
+    description: Raw Steam API responses landed by the Airflow ingestion DAGs.
+    database: "{{ env_var('SNOWFLAKE_DATABASE') }}"
+    schema: raw
+    tables:
+      - name: steam_api_responses
+        description: >
+          Append-only. One row per API call with the untouched JSON body in `payload`.
+          `endpoint` says which API the row came from.
+        config:
+          loaded_at_field: fetched_at
+          freshness:
+            warn_after: {count: 3, period: hour}
+            error_after: {count: 26, period: hour}
+        columns:
+          - name: endpoint
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [player_count, app_details, news, achievement_percentages, review_histogram]
+          - name: payload
+            data_tests: [not_null]
+          - name: fetched_at
+            data_tests: [not_null]
